@@ -264,7 +264,7 @@ export default function ProductTracker({ product }) {
             <div className="eyebrow">UPDATE TRACKING</div>
             <h2>Record a researched price</h2>
             <p className="section-sub">
-              Enter a retailer listing you've checked. Adding it updates
+             Enter a retailer listing you&apos;ve checked. Adding it updates
               the average and records a new history point.
             </p>
           </div>
@@ -311,7 +311,7 @@ export default function ProductTracker({ product }) {
       </section>
 
       <div className="notice">
-        Prices are observations entered into this browser's RadarDrop
+       Prices are observations entered into this browser&apos;s RadarDrop
         tracking data. Check the retailer listing for current availability
         and pricing. History begins when observations are recorded.
       </div>
