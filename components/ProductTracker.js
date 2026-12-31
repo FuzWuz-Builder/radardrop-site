@@ -1,320 +1,336 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid,
-  Tooltip, ResponsiveContainer
-} from "recharts";
+import { useEffect, useMemo, useState } from "react";
+import { money } from "@/lib/products";
 
-const formatMoney = value =>
-  new Intl.NumberFormat("en-AU", {
-    style: "currency",
-    currency: "AUD",
-    maximumFractionDigits: 2
-  }).format(value);
+const WATCH_KEY = "radardrop-watchlist";
+const HISTORY_KEY = "radardrop-price-history";
 
-export default function ProductTracker({ product }) {
-  const [offers, setOffers] = useState(product.retailers || []);
-  const [history, setHistory] = useState([]);
-  const [ready, setReady] = useState(false);
+function readStorage(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
-  const [retailer, setRetailer] = useState("");
-  const [price, setPrice] = useState("");
-  const [source, setSource] = useState("");
+function PriceChart({ history }) {
+  if (!history || history.length < 2) {
+    return (
+      <div className="rd-empty-chart">
+        <span>Not enough recorded data yet</span>
+        <small>Price history will appear as new observations are collected.</small>
+      </div>
+    );
+  }
 
-  const storageKey = `radardrop-${product.id}`;
+  const values = history.map(item => item.price);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = max - min || 1;
+
+  const points = values.map((value, index) => {
+    const x = 20 + index * (360 / (values.length - 1));
+    const y = 165 - ((value - min) / range) * 130;
+    return `${x},${y}`;
+  }).join(" ");
+
+  return (
+    <div className="rd-chart">
+      <div className="rd-chart-labels">
+        <span>{money(max)}</span>
+        <span>{money(min)}</span>
+      </div>
+      <svg viewBox="0 0 400 190" role="img"
+        aria-label="Recorded product price history">
+        <defs>
+          <linearGradient id="rd-area" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#4388ff" stopOpacity=".3"/>
+            <stop offset="100%" stopColor="#4388ff" stopOpacity="0"/>
+          </linearGradient>
+        </defs>
+        {[35, 75, 115, 155].map(y => (
+          <line key={y} x1="20" y1={y} x2="380" y2={y}
+            stroke="currentColor" opacity=".1" strokeDasharray="4 5"/>
+        ))}
+        <polygon
+          points={`20,175 ${points} 380,175`}
+          fill="url(#rd-area)"
+        />
+        <polyline points={points} fill="none"
+          stroke="#4388ff" strokeWidth="3"
+          strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+      <div className="rd-chart-labels">
+        <span>{history[0].date}</span>
+        <span>{history[history.length - 1].date}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function ProductTracker({
+  products = [],
+  mode = "market",
+  selectedProduct = null
+}) {
+  const [watchlist, setWatchlist] = useState([]);
+  const [history, setHistory] = useState({});
+  const [loaded, setLoaded] = useState(false);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("All");
+  const [newPrice, setNewPrice] = useState("");
+  const [newRetailer, setNewRetailer] = useState("");
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
+    setWatchlist(readStorage(WATCH_KEY, []));
+    setHistory(readStorage(HISTORY_KEY, {}));
+    setLoaded(true);
+  }, []);
 
-      if (saved) {
-        const data = JSON.parse(saved);
-        setOffers(data.offers || product.retailers || []);
-        setHistory(data.history || []);
-      } else {
-        const startingOffers = product.retailers || [];
-        setOffers(startingOffers);
+  function saveWatchlist(next) {
+    setWatchlist(next);
+    localStorage.setItem(WATCH_KEY, JSON.stringify(next));
+  }
 
-        if (startingOffers.length > 0) {
-          const average = startingOffers.reduce(
-            (sum, offer) => sum + offer.price, 0
-          ) / startingOffers.length;
+  function toggleWatch(id) {
+    const next = watchlist.includes(id)
+      ? watchlist.filter(item => item !== id)
+      : [...watchlist, id];
 
-          setHistory([{
-            date: new Date().toISOString(),
-            price: Number(average.toFixed(2))
-          }]);
-        }
-      }
-    } catch {
-      setOffers(product.retailers || []);
-    }
+    saveWatchlist(next);
+  }
 
-    setReady(true);
-  }, [storageKey, product]);
+  function addObservation(product) {
+    const value = Number(newPrice);
 
-  useEffect(() => {
-    if (!ready) return;
-
-    localStorage.setItem(storageKey, JSON.stringify({
-      offers,
-      history
-    }));
-  }, [offers, history, ready, storageKey]);
-
-  const average = offers.length
-    ? offers.reduce((sum, offer) => sum + Number(offer.price), 0) / offers.length
-    : null;
-
-  const lowest = offers.length
-    ? Math.min(...offers.map(offer => Number(offer.price)))
-    : null;
-
-  const highest = offers.length
-    ? Math.max(...offers.map(offer => Number(offer.price)))
-    : null;
-
-  function addOffer(event) {
-    event.preventDefault();
-
-    const amount = Number(price);
-
-    if (!retailer.trim() || !Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(value) || value <= 0 || !newRetailer.trim()) {
+      setMessage("Enter a valid price and retailer.");
       return;
     }
 
-    const updatedOffers = [
-      ...offers,
-      {
-        retailer: retailer.trim(),
-        price: amount,
-        url: source.trim()
-      }
-    ];
+    const observation = {
+      price: value,
+      retailer: newRetailer.trim(),
+      date: new Date().toLocaleDateString("en-AU")
+    };
 
-    const newAverage = updatedOffers.reduce(
-      (sum, offer) => sum + Number(offer.price), 0
-    ) / updatedOffers.length;
-
-    const updatedHistory = [
+    const next = {
       ...history,
-      {
-        date: new Date().toISOString(),
-        price: Number(newAverage.toFixed(2))
-      }
-    ];
+      [product.id]: [...(history[product.id] || []), observation]
+    };
 
-    setOffers(updatedOffers);
-    setHistory(updatedHistory);
-    setRetailer("");
-    setPrice("");
-    setSource("");
+    setHistory(next);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    setNewPrice("");
+    setNewRetailer("");
+    setMessage("Price observation saved.");
+  }
+
+  const categories = [
+    "All",
+    ...new Set(products.map(p => p.category))
+  ];
+
+  const filtered = useMemo(() => {
+    let result = products;
+
+    if (mode === "watchlist") {
+      result = result.filter(p => watchlist.includes(p.id));
+    }
+
+    if (mode === "deals") {
+      result = result.filter(p =>
+        p.retailers?.length >= 2 &&
+        p.price != null &&
+        p.retailers.some(o => o.price < p.price)
+      );
+    }
+
+    if (category !== "All") {
+      result = result.filter(p => p.category === category);
+    }
+
+    if (search.trim()) {
+      const term = search.toLowerCase();
+      result = result.filter(p =>
+        `${p.name} ${p.brand} ${p.category}`
+          .toLowerCase().includes(term)
+      );
+    }
+
+    return result;
+  }, [products, mode, watchlist, category, search]);
+
+  if (!loaded) {
+    return <div className="rd-loading">Loading RadarDrop...</div>;
+  }
+
+  if (mode === "detail" && selectedProduct) {
+    const product = selectedProduct;
+    const observations = history[product.id] || [];
+    const retailers = product.retailers || [];
+
+    return (
+      <div className="rd-tracker">
+        <div className="rd-detail-top">
+          <div>
+            <span className="rd-eyebrow">{product.category}</span>
+            <h1>{product.name}</h1>
+            <p>{product.brand}</p>
+          </div>
+          <button className="rd-watch-button"
+            onClick={() => toggleWatch(product.id)}>
+            {watchlist.includes(product.id)
+              ? "★ Saved"
+              : "☆ Add to watchlist"}
+          </button>
+        </div>
+
+        <div className="rd-stat-grid">
+          <div className="rd-stat">
+            <span>Recorded average</span>
+            <strong>{money(product.price)}</strong>
+          </div>
+          <div className="rd-stat">
+            <span>Lowest researched offer</span>
+            <strong>{money(product.low)}</strong>
+          </div>
+          <div className="rd-stat">
+            <span>Highest researched offer</span>
+            <strong>{money(product.high)}</strong>
+          </div>
+          <div className="rd-stat">
+            <span>Retailer sources</span>
+            <strong>{product.sourceCount}</strong>
+          </div>
+        </div>
+
+        <section className="rd-panel">
+          <div className="rd-section-heading">
+            <div>
+              <span className="rd-eyebrow">PRICE MOVEMENT</span>
+              <h2>Market history</h2>
+            </div>
+            <span className="rd-muted">
+              {observations.length} observations
+            </span>
+          </div>
+          <PriceChart history={observations}/>
+          {observations.length > 0 && (
+            <div className="rd-observations">
+              {observations.map((item, index) => (
+                <div key={index} className="rd-observation">
+                  <span>{item.date} · {item.retailer}</span>
+                  <strong>{money(item.price)}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="rd-panel">
+          <span className="rd-eyebrow">RETAILER COMPARISON</span>
+          <h2>Available offers</h2>
+          {retailers.length ? retailers.map((offer, index) => (
+            <div className="rd-observation" key={index}>
+              <span>{offer.retailer}</span>
+              <strong>{money(offer.price)}</strong>
+              <a href={offer.url} target="_blank"
+                rel="noopener noreferrer">Visit retailer ↗</a>
+            </div>
+          )) : <p className="rd-muted">No verified retailer offers yet.</p>}
+        </section>
+
+        <section className="rd-panel">
+          <span className="rd-eyebrow">PRICE TRACKING</span>
+          <h2>Record a new observation</h2>
+          <p className="rd-muted">
+            Enter a price you have checked at a retailer.
+          </p>
+          <div className="rd-input-grid">
+            <input type="number" min="0.01" step="0.01"
+              placeholder="Price in AUD" value={newPrice}
+              onChange={e => setNewPrice(e.target.value)}/>
+            <input placeholder="Retailer name"
+              value={newRetailer}
+              onChange={e => setNewRetailer(e.target.value)}/>
+            <button className="rd-primary"
+              onClick={() => addObservation(product)}>
+              Save observation
+            </button>
+          </div>
+          {message && <p className="rd-message">{message}</p>}
+        </section>
+
+        <p className="rd-disclaimer">
+          Prices are Australian dollars. Recorded observations are not
+          automatically verified or refreshed.
+        </p>
+      </div>
+    );
   }
 
   return (
-    <div className="page-content product-detail">
-      <div className="eyebrow">
-        RADARDROP / {product.category.toUpperCase()}
+    <div className="rd-tracker">
+      <div className="rd-toolbar">
+        <input
+          placeholder="Search products, brands or categories..."
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+        />
+        <select value={category} onChange={e => setCategory(e.target.value)}>
+          {categories.map(item => (
+            <option key={item}>{item}</option>
+          ))}
+        </select>
       </div>
 
-      <div className="product-detail-heading">
-        <div>
-          <div className="product-brand">{product.brand}</div>
-          <h1>{product.name}</h1>
-          <p>Australian price intelligence and retailer comparison.</p>
-        </div>
-        <Link href="/deals" className="secondary-button">
-          Back to deals
-        </Link>
+      <div className="rd-results-heading">
+        <span>{filtered.length} products</span>
+        <span>{mode === "watchlist" ? "Your saved products" :
+          mode === "deals" ? "Verified price comparisons" :
+          "Australian market overview"}</span>
       </div>
 
-      <div className="product-price-overview">
-        <div className="product-price-main">
-          <span className="eyebrow">AVERAGE RETAILER PRICE</span>
-          <strong>{average !== null ? formatMoney(average) : "Not researched"}</strong>
-          <small>
-            {offers.length} retailer {offers.length === 1 ? "listing" : "listings"} recorded
-          </small>
-        </div>
-
-        <div className="product-price-stat">
-          <span>LOWEST PRICE</span>
-          <strong>{lowest !== null ? formatMoney(lowest) : "—"}</strong>
-        </div>
-
-        <div className="product-price-stat">
-          <span>HIGHEST PRICE</span>
-          <strong>{highest !== null ? formatMoney(highest) : "—"}</strong>
-        </div>
-
-        <div className="product-price-stat">
-          <span>HISTORY RECORDS</span>
-          <strong>{history.length}</strong>
-        </div>
-      </div>
-
-      <section className="panel product-history-panel">
-        <div className="panel-heading">
-          <div>
-            <div className="eyebrow">PRICE HISTORY</div>
-            <h2>Track this product</h2>
-          </div>
-          <span className="sample-pill">RECORDED DATA</span>
-        </div>
-
-        <p className="section-sub">
-          Each point represents an average calculated from the retailer
-          listings recorded on that date.
-        </p>
-
-        {history.length >= 2 ? (
-          <div className="chart-wrap product-history-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={history}>
-                <CartesianGrid stroke="#26374d" strokeDasharray="3 3"/>
-                <XAxis
-                  dataKey="date"
-                  stroke="#8292a9"
-                  tick={{fontSize: 10}}
-                  tickFormatter={value =>
-                    new Date(value).toLocaleDateString("en-AU", {
-                      day: "numeric",
-                      month: "short"
-                    })
-                  }
-                />
-                <YAxis
-                  stroke="#8292a9"
-                  tick={{fontSize: 10}}
-                  domain={["auto", "auto"]}
-                />
-                <Tooltip
-                  labelFormatter={value =>
-                    new Date(value).toLocaleDateString("en-AU")
-                  }
-                  formatter={value => [formatMoney(value), "Average price"]}
-                  contentStyle={{
-                    background: "#101a29",
-                    border: "1px solid #344b68",
-                    borderRadius: 9
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="price"
-                  stroke="#65adff"
-                  strokeWidth={2.5}
-                  dot={{r: 4, fill: "#65adff"}}
-                  name="Average price"
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        ) : (
-          <div className="history-empty">
-            <div className="history-empty-icon">↗</div>
-            <h3>Building your price history</h3>
-            <p>
-              {history.length === 1
-                ? "Your first price observation is recorded. Add another dated observation to create a graph."
-                : "No verified price observations have been recorded yet."}
-            </p>
-          </div>
-        )}
-      </section>
-
-      <section className="content-section">
-        <div className="section-heading">
-          <div>
-            <div className="eyebrow">RETAILER COMPARISON</div>
-            <h2>Where to find it</h2>
-            <p className="section-sub">
-              Prices currently recorded for this product.
-            </p>
-          </div>
-        </div>
-
-        <div className="panel retailer-table">
-          {offers.length === 0 ? (
-            <p className="section-sub">
-              No retailer listings have been recorded yet.
-            </p>
-          ) : offers.map((offer, index) => (
-            <div className="retailer-row" key={`${offer.retailer}-${index}`}>
-              <div>
-                <strong>{offer.retailer}</strong>
-                {offer.url && (
-                  <a href={offer.url} target="_blank" rel="noreferrer">
-                    View listing ↗
-                  </a>
-                )}
+      {filtered.length ? (
+        <div className="rd-product-grid">
+          {filtered.map(product => (
+            <article className="rd-product-card" key={product.id}>
+              <div className="rd-product-card-top">
+                <span className="rd-category">{product.category}</span>
+                <button className="rd-star"
+                  aria-label="Toggle watchlist"
+                  onClick={() => toggleWatch(product.id)}>
+                  {watchlist.includes(product.id) ? "★" : "☆"}
+                </button>
               </div>
-              <strong>{formatMoney(Number(offer.price))}</strong>
-            </div>
+              <h3>{product.name}</h3>
+              <p>{product.brand}</p>
+              <div className="rd-product-price">
+                {money(product.price)}
+              </div>
+              <span className="rd-status">
+                {product.priceStatus === "researched-average"
+                  ? "Multiple sources"
+                  : product.priceStatus === "single-source"
+                    ? "Single source"
+                    : "Awaiting research"}
+              </span>
+              <div className="rd-card-bottom">
+                <span>{product.sourceCount} sources</span>
+                <a href={`/product/${product.id}`}>View details ↗</a>
+              </div>
+            </article>
           ))}
         </div>
-      </section>
-
-      <section className="content-section">
-        <div className="section-heading">
-          <div>
-            <div className="eyebrow">UPDATE TRACKING</div>
-            <h2>Record a researched price</h2>
-            <p className="section-sub">
-             Enter a retailer listing you&apos;ve checked. Adding it updates
-              the average and records a new history point.
-            </p>
-          </div>
+      ) : (
+        <div className="rd-empty-chart">
+          No matching products found.
         </div>
-
-        <form className="panel tracking-form" onSubmit={addOffer}>
-          <label>
-            Retailer name
-            <input
-              value={retailer}
-              onChange={e => setRetailer(e.target.value)}
-              placeholder="e.g. Scorptec"
-              required
-            />
-          </label>
-
-          <label>
-            Listed price (AUD)
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={price}
-              onChange={e => setPrice(e.target.value)}
-              placeholder="e.g. 649.00"
-              required
-            />
-          </label>
-
-          <label>
-            Product listing URL
-            <input
-              type="url"
-              value={source}
-              onChange={e => setSource(e.target.value)}
-              placeholder="https://..."
-            />
-          </label>
-
-          <button className="primary-button" type="submit">
-            Record price observation
-          </button>
-        </form>
-      </section>
-
-      <div className="notice">
-       Prices are observations entered into this browser&apos;s RadarDrop
-        tracking data. Check the retailer listing for current availability
-        and pricing. History begins when observations are recorded.
-      </div>
+      )}
     </div>
   );
 }
