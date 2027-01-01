@@ -1,100 +1,143 @@
 
 import Link from "next/link";
-import { Activity, TrendingDown, TrendingUp, Package } from "lucide-react";
+import {
+  Activity,
+  TrendingDown,
+  TrendingUp,
+  Package,
+  Database
+} from "lucide-react";
+
 import { products } from "@/lib/products";
 import ProductCard from "@/components/ProductCard";
-import MarketChart from "@/components/MarketChart";
-
-const start = new Date("2026-09-23T00:00:00Z");
-
-const marketHistory = Array.from({ length: 101 }, (_, i) => {
-  const date = new Date(start);
-  date.setUTCDate(date.getUTCDate() + i);
-
-  return {
-    date: date.toLocaleDateString("en-AU", {
-      day: "numeric",
-      month: "short",
-      timeZone: "UTC"
-    }),
-    index: Number(
-      (1000 + Math.sin(i / 8) * 13 + Math.cos(i / 17) * 9 + i * 0.12).toFixed(1)
-    )
-  };
-});
+import ProductTracker from "@/components/ProductTracker";
 
 const categories = [...new Set(products.map(p => p.category))];
 
 export default function MarketPage() {
-  const movers = [...products].sort((a, b) => a.change - b.change);
+  const researched = products.filter(p => p.price !== null);
+  const unresearched = products.filter(p => p.price === null);
 
-  const average = Math.abs(
-    products.reduce((sum, p) => sum + p.change, 0) / products.length
-  ).toFixed(1);
+  const averagePrice = researched.length
+    ? researched.reduce((sum, p) => sum + p.price, 0) / researched.length
+    : null;
+
+  const movers = [...researched].sort(
+    (a, b) => (a.change ?? 0) - (b.change ?? 0)
+  );
+
+  const drops = researched.filter(
+    p => p.change !== null && p.change < 0
+  );
+
+  const rises = researched.filter(
+    p => p.change !== null && p.change > 0
+  );
+
+  const formatMoney = value =>
+    value == null
+      ? "Not researched"
+      : new Intl.NumberFormat("en-AU", {
+          style: "currency",
+          currency: "AUD"
+        }).format(value);
 
   return (
     <div className="page-content">
+
       <div className="page-intro">
-        <div className="eyebrow">MARKET INTELLIGENCE / 50 PRODUCTS</div>
+        <div className="eyebrow">
+          MARKET INTELLIGENCE / 50 PRODUCTS
+        </div>
         <h1>Market <span>overview.</span></h1>
-        <p>Explore price movements, product categories and market trends across the RadarDrop catalogue.</p>
+        <p>
+          Explore researched Australian technology prices,
+          retailer comparisons and market information.
+        </p>
       </div>
 
       <div className="notice">
-        <Activity size={18} />
-        Illustrative market data. 100-day reporting window: 23 September 2026 – 1 January 2027.
-        Figures are not verified historical prices.
+        <Database size={18} />
+        Prices are based on available researched retailer
+        observations. Unresearched products are not assigned
+        invented prices.
       </div>
 
       <div className="stats-grid">
+
         <div className="stat-card">
-          <div className="stat-top">TRACKED PRODUCTS <Package size={17} /></div>
+          <div className="stat-top">
+            TRACKED PRODUCTS <Package size={17}/>
+          </div>
           <strong>{products.length}</strong>
           <small>Across {categories.length} categories</small>
         </div>
 
         <div className="stat-card">
-          <div className="stat-top">AVERAGE MOVEMENT <Activity size={17} /></div>
-          <strong>{average}%</strong>
-          <small>Average sample price movement</small>
+          <div className="stat-top">
+            RESEARCHED PRODUCTS <Database size={17}/>
+          </div>
+          <strong>{researched.length}</strong>
+          <small>Products with available prices</small>
         </div>
 
         <div className="stat-card">
-          <div className="stat-top">PRICE DROPS <TrendingDown size={17} /></div>
-          <strong>{products.filter(p => p.change < 0).length}</strong>
-          <small>Products below their previous sample price</small>
+          <div className="stat-top">
+            PRICE DROPS <TrendingDown size={17}/>
+          </div>
+          <strong>{drops.length}</strong>
+          <small>Verified price movements not yet available</small>
         </div>
 
         <div className="stat-card">
-          <div className="stat-top">PRICE RISES <TrendingUp size={17} /></div>
-          <strong>{products.filter(p => p.change > 0).length}</strong>
-          <small>Products above their previous sample price</small>
+          <div className="stat-top">
+            PRICE RISES <TrendingUp size={17}/>
+          </div>
+          <strong>{rises.length}</strong>
+          <small>Verified price movements not yet available</small>
         </div>
+
       </div>
 
       <div className="panel market-chart-panel">
+
         <div className="panel-heading">
           <div>
-            <div className="eyebrow">100-DAY OVERVIEW</div>
-            <h2>Technology market index</h2>
+            <div className="eyebrow">PRICE DATABASE</div>
+            <h2>Current market overview</h2>
           </div>
-          <span className="sample-pill">SAMPLE INDEX</span>
+
+          <span className="sample-pill">
+            RESEARCHED DATA
+          </span>
         </div>
 
         <p className="section-sub">
-          Illustrative index movement, not a record of actual product prices.
+          Average of currently researched product prices:
+          {" "}{formatMoney(averagePrice)}
         </p>
-
-        <div className="chart-wrap market-chart">
-          <MarketChart data={marketHistory} />
-        </div>
 
         <p className="chart-caption">
-          Reporting period: 23 September 2026 – 1 January 2027 · Base index: 1,000
+          {researched.length} of {products.length} products currently
+          have researched prices. No artificial historical data is used.
         </p>
+
+        <div className="stats-grid">
+          <div className="stat-card">
+            <div className="stat-top">RESEARCHED</div>
+            <strong>{researched.length}</strong>
+          </div>
+
+          <div className="stat-card">
+            <div className="stat-top">AWAITING RESEARCH</div>
+            <strong>{unresearched.length}</strong>
+          </div>
+        </div>
+
       </div>
 
       <div className="content-section">
+
         <div className="section-heading">
           <div>
             <div className="eyebrow">CATEGORY BREAKDOWN</div>
@@ -106,41 +149,61 @@ export default function MarketPage() {
         </div>
 
         <div className="market-cards">
+
           {categories.map(category => {
-            const items = products.filter(p => p.category === category);
+            const items = products.filter(
+              p => p.category === category
+            );
+
+            const researchedCount = items.filter(
+              p => p.price !== null
+            ).length;
 
             return (
               <div className="market-card" key={category}>
                 <span>{category.toUpperCase()}</span>
                 <strong>{items.length}</strong>
-                <small>Products tracked</small>
+                <small>
+                  {researchedCount} prices researched
+                </small>
+
                 <div className="category-track">
-                  <div style={{ width: `${items.length / products.length * 100}%` }} />
+                  <div
+                    style={{
+                      width: `${researchedCount / items.length * 100}%`
+                    }}
+                  />
                 </div>
               </div>
             );
           })}
+
         </div>
       </div>
 
       <div className="content-section">
+
         <div className="section-heading">
           <div>
-            <div className="eyebrow">BIGGEST MOVEMENTS</div>
-            <h2>Largest sample price drops</h2>
+            <div className="eyebrow">PRICE DATABASE</div>
+            <h2>Explore all products</h2>
             <p className="section-sub">
-              Ranked by percentage change in the demo catalogue.
+              Search, filter and open individual product tracking pages.
             </p>
           </div>
-          <Link href="/deals" className="text-link">View deals →</Link>
+
+          <Link href="/deals" className="text-link">
+            View deals →
+          </Link>
         </div>
 
-        <div className="product-list">
-          {movers.slice(0, 5).map(p => (
-            <ProductCard key={p.id} product={p} />
-          ))}
-        </div>
+        <ProductTracker
+          products={products}
+          mode="market"
+        />
+
       </div>
+
     </div>
   );
 }
